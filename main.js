@@ -11,6 +11,14 @@ const RCM_PAYLOAD_ADDRESS = 0x40010000;
 const INTERMEZZO_LOCATION = 0x4001F000;
 const PAYLOAD_LOAD_BLOCK = 0x40020000;
 
+const PAYLOAD_CONFIG = {
+hekate: { versionSelectId: "hekateVersion", releaseLinkId: "hekate-release-link" },
+fusee: { versionSelectId: "fuseeVersion", releaseLinkId: "atmosphere-release-link" },
+};
+
+let payloadManifest = null;
+let device;
+
 function createRCMPayload(intermezzo, payload) {
 const rcmLength = 0x30298;
 
@@ -72,7 +80,60 @@ function logOutput(...message) {
 document.getElementById("output").value += message.join(" ") + "\n";
 }
 
-let device;
+function populateVersionSelect(payloadType, entry) {
+const select = document.getElementById(PAYLOAD_CONFIG[payloadType].versionSelectId);
+select.innerHTML = "";
+
+for (const versionEntry of entry.versions) {
+const option = document.createElement("option");
+option.value = versionEntry.version;
+option.textContent = versionEntry.version === entry.latest
+? `v${versionEntry.version} (neueste)`
+: `v${versionEntry.version}`;
+select.appendChild(option);
+}
+
+select.value = entry.latest;
+updateReleaseLink(payloadType, entry.latest);
+}
+
+function updateReleaseLink(payloadType, version) {
+const entry = payloadManifest[payloadType];
+const versionEntry = entry.versions.find((v) => v.version === version);
+if (!versionEntry) return;
+
+const link = document.getElementById(PAYLOAD_CONFIG[payloadType].releaseLinkId);
+link.href = versionEntry.url;
+}
+
+function getSelectedPayloadType() {
+return document.forms.mainForm.payload.value;
+}
+
+function syncVersionSelectState() {
+const selectedType = getSelectedPayloadType();
+for (const payloadType of Object.keys(PAYLOAD_CONFIG)) {
+document.getElementById(PAYLOAD_CONFIG[payloadType].versionSelectId).disabled = selectedType !== payloadType;
+}
+}
+
+function getPayloadPath(payloadType) {
+const entry = payloadManifest[payloadType];
+const version = document.getElementById(PAYLOAD_CONFIG[payloadType].versionSelectId).value;
+const versionEntry = entry.versions.find((v) => v.version === version);
+if (!versionEntry) {
+throw new Error(`Version ${version} not found for ${payloadType}`);
+}
+return `payloads/${payloadType}/${versionEntry.file}`;
+}
+
+async function fetchPayloadArrayBuffer(url) {
+const response = await fetch(url);
+if (!response.ok) {
+throw new Error(`Failed to load payload (${response.status})`);
+}
+return response.arrayBuffer();
+}
 
 async function launchPayload(payload) {
 await device.open();
@@ -105,6 +166,17 @@ index: 0x00
 }, vulnerabilityLength);
 }
 
+async function loadPayloadManifest() {
+const response = await fetch("payloads/manifest.json");
+if (!response.ok) {
+throw new Error("Failed to load payload manifest");
+}
+payloadManifest = await response.json();
+populateVersionSelect("hekate", payloadManifest.hekate);
+populateVersionSelect("fusee", payloadManifest.fusee);
+syncVersionSelectState();
+}
+
 document.getElementById("goButton").addEventListener("click", async () => {
 if (!navigator.usb) {
 logOutput("Browser unterstützt WebUSB nicht! Siehe Anleitung unten.");
@@ -118,7 +190,7 @@ logOutput(e);
 return;
 }
 
-const payloadType = document.forms.mainForm.payload.value;
+const payloadType = getSelectedPayloadType();
 logOutput(`Bereite Start von ${payloadType} vor...`);
 
 let payload;
@@ -130,22 +202,44 @@ return;
 }
 payload = new Uint8Array(await readFileAsArrayBuffer(file));
 } else {
-// TODO: these stopped working at some point, the auto-fetching of payloads
-let payloadURL = 'payloads/' + payloadType;
-
-// fetch the payload file as a UInt8Array
-var xhr = new XMLHttpRequest();
-xhr.open('GET', payloadURL, true);
-xhr.responseType = 'arraybuffer';
-xhr.onload = function(e) {
-var uInt8Array = new Uint8Array(this.response);
-launchPayload(uInt8Array); // launch payload when that's done
-};
-xhr.send()
+if (!payloadManifest) {
+logOutput("Payload-Manifest konnte nicht geladen werden.");
 return;
 }
+try {
+const payloadURL = getPayloadPath(payloadType);
+const version = document.getElementById(PAYLOAD_CONFIG[payloadType].versionSelectId).value;
+logOutput(`Lade ${payloadManifest[payloadType].name} v${version}...`);
+const buffer = await fetchPayloadArrayBuffer(payloadURL);
+payload = new Uint8Array(buffer);
+} catch (e) {
+logOutput(e.message || e);
+return;
+}
+}
 
-launchPayload(payload);
+try {
+await launchPayload(payload);
+} catch (e) {
+logOutput(e.message || e);
+}
 });
 
-document.getElementById("payloadUpload").addEventListener("change", () => document.forms.mainForm.payload.value = "uploaded");
+document.getElementById("payloadUpload").addEventListener("change", () => {
+document.forms.mainForm.payload.value = "uploaded";
+syncVersionSelectState();
+});
+
+for (const payloadType of Object.keys(PAYLOAD_CONFIG)) {
+document.getElementById(PAYLOAD_CONFIG[payloadType].versionSelectId).addEventListener("change", (event) => {
+updateReleaseLink(payloadType, event.target.value);
+});
+}
+
+for (const input of document.querySelectorAll('input[name="payload"]')) {
+input.addEventListener("change", syncVersionSelectState);
+}
+
+loadPayloadManifest().catch((error) => {
+logOutput(`Payload-Manifest konnte nicht geladen werden: ${error.message || error}`);
+});

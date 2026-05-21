@@ -119,6 +119,71 @@ margin-right: 10px;
 background: rgba(255, 255, 255, 0.22);
 }
 
+.payload-option {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+gap: 10px 12px;
+margin-bottom: 1.5rem;
+cursor: pointer;
+}
+
+.payload-option:last-child {
+margin-bottom: 0;
+}
+
+.payload-option .w3-radio {
+margin-top: 0;
+flex-shrink: 0;
+}
+
+.payload-option-body {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+gap: 8px 12px;
+flex: 1;
+min-width: 0;
+}
+
+.payload-option-custom {
+cursor: default;
+}
+
+.payload-option-label {
+display: flex;
+align-items: center;
+gap: 10px 12px;
+cursor: pointer;
+}
+
+.payload-repo-link {
+color: white;
+text-decoration: underline;
+}
+
+.payload-version-select {
+background: rgba(255, 255, 255, 0.1);
+border: 1px solid rgba(255, 255, 255, 0.45);
+color: white;
+padding: 6px 10px;
+border-radius: 8px;
+font-family: "Poppins", sans-serif;
+font-size: 14px;
+cursor: pointer;
+min-width: 7rem;
+}
+
+.payload-version-select:disabled {
+opacity: 0.45;
+cursor: not-allowed;
+}
+
+.payload-version-select option {
+background: #2a2a2a;
+color: white;
+}
+
 textarea {
 background: rgba(255, 255, 255, 0.1);
 color:lime;
@@ -209,17 +274,25 @@ color: #bbbbbb;
 <div class="form-container">
 <form id="mainForm">
     
-<p>
-<input class="w3-radio" type="radio" name="payload" id="hekate_ctcaer.bin" value="hekate_ctcaer.bin" checked>
-<label for="hekate_ctcaer.bin">CTCaer hekate (<a id="hekate-release-link" href="https://github.com/CTCaer/hekate/releases/tag/v6.5.2">v6.5.2</a>)</label>
-</p>
-<p>
-<input class="w3-radio" type="radio" name="payload" id="fusee.bin" value="fusee.bin">
-<label for="fusee.bin">Atmosphere fusee.bin (<a id="atmosphere-release-link" href="https://github.com/Atmosphere-NX/Atmosphere/releases/tag/1.11.1">v1.11.1</a>)</label>
-</p>
-<p>
+<label class="payload-option" for="hekate">
+<input class="w3-radio" type="radio" name="payload" id="hekate" value="hekate" checked>
+<span class="payload-option-body">
+<a id="hekate-release-link" class="payload-repo-link" href="https://github.com/CTCaer/hekate/releases" target="_blank" rel="noopener noreferrer">CTCaer hekate</a>
+<select id="hekateVersion" class="payload-version-select" aria-label="Hekate Version"></select>
+</span>
+</label>
+<label class="payload-option" for="fusee">
+<input class="w3-radio" type="radio" name="payload" id="fusee" value="fusee">
+<span class="payload-option-body">
+<a id="atmosphere-release-link" class="payload-repo-link" href="https://github.com/Atmosphere-NX/Atmosphere/releases" target="_blank" rel="noopener noreferrer">Atmosphere fusee.bin</a>
+<select id="fuseeVersion" class="payload-version-select" aria-label="Atmosphere Version"></select>
+</span>
+</label>
+<p class="payload-option payload-option-custom">
+<label class="payload-option-label" for="uploaded">
 <input class="w3-radio" type="radio" name="payload" id="uploaded" value="uploaded">
-<label for="uploaded">Benutzerdefinierte .bin Payload:</label>
+<span>Benutzerdefinierte .bin Payload:</span>
+</label>
 <input type="file" id="payloadUpload" class="payload-upload-input">
 </p>
 </form>

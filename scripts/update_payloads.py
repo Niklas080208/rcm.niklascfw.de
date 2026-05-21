@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -9,36 +10,20 @@ from urllib.request import Request, urlopen
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PAYLOADS_DIR = REPO_ROOT / "payloads"
-INDEX_HTML_PATH = REPO_ROOT / "index.html"
+MANIFEST_PATH = PAYLOADS_DIR / "manifest.json"
 
-
-SOURCES = {
-    "hekate": {
-        "api_url": "https://api.github.com/repos/CTCaer/hekate/releases/latest",
-        "asset_name_pattern": r"^hekate_ctcaer_(\d+\.\d+\.\d+)\.bin$",
-        "output_filename": "hekate_ctcaer.bin",
-        "html_link_id": "hekate-release-link",
-        "fallback_version_from_tag": True,
-    },
-    "atmosphere": {
-        "api_url": "https://api.github.com/repos/Atmosphere-NX/Atmosphere/releases/latest",
-        "asset_name_pattern": r"^fusee\.bin$",
-        "output_filename": "fusee.bin",
-        "html_link_id": "atmosphere-release-link",
-        "fallback_version_from_tag": True,
-    },
+HEKATE_API = "https://api.github.com/repos/CTCaer/hekate/releases/latest"
+FUSEE_API = "https://api.github.com/repos/Atmosphere-NX/Atmosphere/releases/latest"
+HEKATE_ASSET_PATTERN = re.compile(r"^hekate_ctcaer_([\d.]+)\.bin$")
+GITHUB_HEADERS = {
+    "Accept": "application/vnd.github+json",
+    "User-Agent": "payload-updater",
+    "X-GitHub-Api-Version": "2022-11-28",
 }
 
 
 def fetch_json(url: str) -> dict:
-    request = Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "payload-updater",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-    )
+    request = Request(url, headers=GITHUB_HEADERS)
     with urlopen(request, timeout=30) as response:
         return json.loads(response.read().decode("utf-8"))
 
@@ -46,66 +31,115 @@ def fetch_json(url: str) -> dict:
 def download_binary(url: str) -> bytes:
     request = Request(
         url,
-        headers={
-            "Accept": "application/octet-stream",
-            "User-Agent": "payload-updater",
-        },
+        headers={"Accept": "application/octet-stream", "User-Agent": "payload-updater"},
     )
     with urlopen(request, timeout=60) as response:
         return response.read()
 
 
-def find_matching_asset(release: dict, pattern: str) -> tuple[dict, str | None]:
-    regex = re.compile(pattern)
-    for asset in release.get("assets", []):
-        name = asset.get("name", "")
-        match = regex.match(name)
-        if match:
-            version = match.group(1) if match.lastindex else None
-            return asset, version
-    raise RuntimeError(f"No asset matched pattern: {pattern}")
+def load_manifest() -> dict:
+    return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
-def normalize_version(tag_name: str | None) -> str:
-    if not tag_name:
-        return "unknown"
+def save_manifest(manifest: dict) -> None:
+    manifest["lastUpdated"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+def parse_version(tag_name: str) -> str:
     return tag_name.removeprefix("v")
 
 
-def update_index_html(link_id: str, release_url: str, version: str) -> None:
-    html = INDEX_HTML_PATH.read_text(encoding="utf-8")
-    replacement = f'<a id="{link_id}" href="{release_url}">v{version}</a>'
-    pattern = re.compile(rf'<a id="{re.escape(link_id)}" href="[^"]+">v[^<]+</a>')
-    updated_html, replacements = pattern.subn(replacement, html, count=1)
-    if replacements != 1:
-        raise RuntimeError(f"Could not update link with id: {link_id}")
-    INDEX_HTML_PATH.write_text(updated_html, encoding="utf-8")
+def trim_old_versions(entry: dict, payload_type: str, max_versions: int) -> None:
+    if len(entry["versions"]) <= max_versions:
+        return
+    removed = entry["versions"][max_versions:]
+    entry["versions"] = entry["versions"][:max_versions]
+    for old in removed:
+        old_path = PAYLOADS_DIR / payload_type / old["file"]
+        if old_path.exists():
+            old_path.unlink()
+            print(f"Removed old version: {old['file']}")
+
+
+def update_hekate(manifest: dict) -> bool:
+    release = fetch_json(HEKATE_API)
+    version = parse_version(release.get("tag_name", ""))
+    if manifest["hekate"]["latest"] == version:
+        print(f"Hekate is up to date (v{version})")
+        return False
+
+    asset = None
+    for candidate in release.get("assets", []):
+        name = candidate.get("name", "")
+        if HEKATE_ASSET_PATTERN.match(name) and "ram8GB" not in name:
+            asset = candidate
+            break
+    if not asset:
+        raise RuntimeError("Could not find Hekate payload binary in release assets")
+
+    file_name = f"hekate_ctcaer_{version}.bin"
+    dest_path = PAYLOADS_DIR / "hekate" / file_name
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    dest_path.write_bytes(download_binary(asset["browser_download_url"]))
+
+    manifest["hekate"]["versions"].insert(
+        0,
+        {
+            "version": version,
+            "file": file_name,
+            "date": release["published_at"].split("T")[0],
+            "url": release["html_url"],
+        },
+    )
+    manifest["hekate"]["latest"] = version
+    trim_old_versions(manifest["hekate"], "hekate", manifest["maxVersionsToKeep"])
+    print(f"Hekate updated to v{version}")
+    return True
+
+
+def update_fusee(manifest: dict) -> bool:
+    release = fetch_json(FUSEE_API)
+    version = parse_version(release.get("tag_name", ""))
+    if manifest["fusee"]["latest"] == version:
+        print(f"Fusee is up to date (v{version})")
+        return False
+
+    asset = next((a for a in release.get("assets", []) if a.get("name") == "fusee.bin"), None)
+    if not asset:
+        raise RuntimeError("Could not find fusee.bin in release assets")
+
+    file_name = f"fusee_{version}.bin"
+    dest_path = PAYLOADS_DIR / "fusee" / file_name
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    dest_path.write_bytes(download_binary(asset["browser_download_url"]))
+
+    manifest["fusee"]["versions"].insert(
+        0,
+        {
+            "version": version,
+            "file": file_name,
+            "date": release["published_at"].split("T")[0],
+            "url": release["html_url"],
+        },
+    )
+    manifest["fusee"]["latest"] = version
+    trim_old_versions(manifest["fusee"], "fusee", manifest["maxVersionsToKeep"])
+    print(f"Fusee updated to v{version}")
+    return True
 
 
 def main() -> int:
-    PAYLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    if not MANIFEST_PATH.exists():
+        raise RuntimeError(f"Manifest not found at {MANIFEST_PATH}")
 
-    for source_name, source in SOURCES.items():
-        release = fetch_json(source["api_url"])
-        asset, version_from_name = find_matching_asset(release, source["asset_name_pattern"])
-        version = version_from_name or (
-            normalize_version(release.get("tag_name")) if source["fallback_version_from_tag"] else None
-        )
-        if not version:
-            raise RuntimeError(f"Could not determine version for {source_name}")
-
-        data = download_binary(asset["browser_download_url"])
-        payload_path = PAYLOADS_DIR / source["output_filename"]
-        payload_path.write_bytes(data)
-
-        update_index_html(
-            link_id=source["html_link_id"],
-            release_url=release["html_url"],
-            version=version,
-        )
-
-        print(f"Updated {source_name}: v{version} -> {source['output_filename']}")
-
+    manifest = load_manifest()
+    updated = update_hekate(manifest) or update_fusee(manifest)
+    if updated:
+        save_manifest(manifest)
+        print("Manifest updated successfully.")
+    else:
+        print("No updates available.")
     return 0
 
 
