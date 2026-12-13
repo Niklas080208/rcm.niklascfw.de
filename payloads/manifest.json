@@ -2,8 +2,14 @@
   "hekate": {
     "name": "CTCaer Hekate",
     "repo": "CTCaer/hekate",
-    "latest": "6.5.3",
+    "latest": "6.5.6",
     "versions": [
+      {
+        "version": "6.5.6",
+        "file": "hekate_ctcaer_6.5.6.bin",
+        "date": "2026-12-13",
+        "url": "https://github.com/CTCaer/hekate/releases/tag/v6.5.6"
+      },
       {
         "version": "6.5.3",
         "file": "hekate_ctcaer_6.5.3.bin",
@@ -91,6 +97,6 @@
       }
     ]
   },
-  "lastUpdated": "2026-06-18T08:06:41.760286Z",
+  "lastUpdated": "2026-12-13T16:52:42.861174Z",
   "maxVersionsToKeep": 10
 }
